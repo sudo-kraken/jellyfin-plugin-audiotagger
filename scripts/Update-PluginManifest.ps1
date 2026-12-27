@@ -56,9 +56,6 @@ foreach ($path in $EntryPath) {
 
     $null = Assert-FourPartVersion -Value ([string]$entry.version) -Description "$path version"
     $null = Assert-FourPartVersion -Value ([string]$entry.targetAbi) -Description "$path targetAbi"
-    if ([string]$entry.checksum -notmatch '^[A-Fa-f0-9]{32}$') {
-        throw "Generated manifest entry '$path' has an invalid MD5 checksum."
-    }
 
     $sourceUri = $null
     if (-not [System.Uri]::TryCreate([string]$entry.sourceUrl, [System.UriKind]::Absolute, [ref]$sourceUri) -or
@@ -68,7 +65,8 @@ foreach ($path in $EntryPath) {
     }
 
     $parsedTimestamp = [System.DateTimeOffset]::MinValue
-    if (-not [System.DateTimeOffset]::TryParse([string]$entry.timestamp, [ref]$parsedTimestamp)) {
+    if ($entry.timestamp -isnot [datetime] -and
+        -not [System.DateTimeOffset]::TryParse([string]$entry.timestamp, [ref]$parsedTimestamp)) {
         throw "Generated manifest entry '$path' has an invalid timestamp."
     }
 
@@ -88,6 +86,17 @@ $mergedVersions = @(
     $newEntries
     @($plugin.versions) | Where-Object { [string]$_.version -notin $newVersions }
 ) | Sort-Object -Property @{ Expression = { [System.Version]::Parse([string]$_.version) }; Descending = $true }
+
+# Check the final list so a new entry can repair a broken release.
+foreach ($release in $mergedVersions) {
+    if ($release.PSObject.Properties.Name -notcontains 'checksum' -or
+        $release.checksum -isnot [string] -or
+        $release.checksum -cnotmatch '\A[A-Fa-f0-9]{32}\z') {
+        throw "Plugin version '$($release.version)' has an invalid MD5 checksum."
+    }
+
+    $release.checksum = $release.checksum.ToUpperInvariant()
+}
 
 $plugin.versions = @($mergedVersions)
 $json = ConvertTo-Json -InputObject $catalog -Depth 100
